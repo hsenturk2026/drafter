@@ -64,6 +64,8 @@ header .mark{font-size:1.35rem}
 .field .err-line{display:none;margin:.4rem 0 0;font-size:.8rem;color:var(--danger)}
 .field.bad input{border-color:var(--danger)}
 .field.bad .err-line{display:block}
+#overlay .row{flex-wrap:wrap}
+#overlay .row button{min-width:7.5rem}
 .newtask{background:transparent;border:0;color:var(--muted);font-size:.78rem;text-decoration:underline;padding:.4rem .2rem}
 </style>
 </head>
@@ -77,11 +79,11 @@ header .mark{font-size:1.35rem}
 <option value="Narrative">Narrative</option><option value="Descriptive">Descriptive</option><option value="Expository">Expository</option><option value="Informative">Informative</option><option value="Persuasive/Argumentative">Persuasive / argumentative</option><option value="Compare-Contrast">Compare–contrast</option><option value="Process/How-to">Process (how-to)</option><option value="Cause-Effect">Cause–effect</option><option value="Problem-Solution">Problem–solution</option></select></div>
 <div class="field"><label for="f-prompt">Assignment prompt or topic <span class="hint">(optional)</span></label><textarea id="f-prompt" maxlength="800" placeholder="Paste the assignment prompt if you have one."></textarea></div>
 <button class="primary" id="begin">Begin session</button>
-<p class="note" id="note">Your writing is sent to Claude, an AI by Anthropic, to give you feedback. Please don’t write your name or other personal details in the chat. At the end, download your transcript as a PDF and send it to your instructor.</p>
+<p class="note" id="note">Your writing is sent to Claude, an AI by Anthropic, to give you feedback. Please don’t write your name or other personal details in the chat. When you finish, your chat is saved as a PDF in your teacher’s Google Drive, with your student number.</p>
 </div></div>
 
 <div id="session">
-<header><h1 class="mark">Drafter</h1><div class="meta"><span class="pill" id="tag"></span><button class="newtask" id="newtask" type="button">New task</button><button class="finish" id="finish" type="button">Finish &amp; download PDF</button></div></header>
+<header><h1 class="mark">Drafter</h1><div class="meta"><span class="pill" id="tag"></span><button class="newtask" id="newtask" type="button">New task</button><button class="finish" id="finish" type="button">Finish &amp; send</button></div></header>
 <div id="thread" aria-live="polite"></div>
 <form id="composer"><textarea id="input" rows="1" maxlength="3000" placeholder="Write here. Enter to send, Shift+Enter for a new line."></textarea><button type="submit" id="send">Send</button></form>
 </div>
@@ -159,7 +161,7 @@ async function ask(userText){
 
 function ascii(s){var m={"ı":"i","İ":"I","ş":"s","Ş":"S","ğ":"g","Ğ":"G"};return String(s).replace(/[ışİŞğĞ]/g,function(c){return m[c]})}
 
-function pdfBlob(){
+function pdfDoc(){
   var J=window.jspdf&&window.jspdf.jsPDF;if(!J)return null;
   var d=new J({unit:"pt",format:"a4"}),mx=48,top=56,bot=56,H=d.internal.pageSize.getHeight(),W=d.internal.pageSize.getWidth(),y=top;
   function block(txt,size,style){
@@ -170,13 +172,13 @@ function pdfBlob(){
   block("Drafter: Writing Session Transcript",16,"bold");y+=4;
   block("Student number: "+state.student.id,10.5);block("Writing type: "+state.student.type,10.5);
   if(state.student.prompt)block("Assignment prompt: "+state.student.prompt,10.5);
-  block("Started: "+new Date(state.startedAt).toLocaleString(),10.5);block("Downloaded: "+new Date().toLocaleString(),10.5);
+  block("Started: "+new Date(state.startedAt).toLocaleString(),10.5);block("Finished: "+new Date().toLocaleString(),10.5);
   y+=8;d.setDrawColor(20,35,63);d.line(mx,y,W-mx,y);y+=18;
   state.history.forEach(function(m){
     block(m.role==="assistant"?"Drafter:":"Student #"+state.student.id+":",10,"bold");
     block(m.content,10.5);y+=8;
   });
-  return d.output("blob");
+  return d;
 }
 
 function overlay(title,text,acts){
@@ -188,15 +190,34 @@ function overlay(title,text,acts){
 function closeOv(){$("overlay").style.display="none"}
 function newTask(){clear();closeOv();showSetup();$("f-prompt").value="";$("f-id").value="";$("f-id").focus()}
 
-function finish(){
-  var blob=pdfBlob();
-  if(!blob){note("err","The PDF tool didn’t load. Check your internet connection, reload the page and try again. Your chat is kept.");return}
+var PDF_ERR="The PDF tool didn’t load. Check your internet connection, reload the page and try again. Your chat is kept.";
+function hasWork(){return state.history.some(function(m){return m.role==="user"})}
+function downloadCopy(){
+  var d=pdfDoc();if(!d){closeOv();note("err",PDF_ERR);return}
   var fn="drafter_"+state.student.id+"_"+new Date().toISOString().slice(0,10)+".pdf";
-  var url=URL.createObjectURL(blob),a=document.createElement("a");
+  var url=URL.createObjectURL(d.output("blob")),a=document.createElement("a");
   a.href=url;a.download=fn;document.body.appendChild(a);a.click();
   setTimeout(function(){URL.revokeObjectURL(url);a.remove()},4000);
-  overlay("Transcript downloaded","Find "+fn+" in your downloads and send it to your instructor. On a shared computer, choose “Start new task” so the next person can’t see your chat.",[
-    {label:"Keep working",fn:closeOv},{label:"Start new task",p:1,fn:newTask}]);
+}
+async function finish(){
+  if(busy)return;
+  if(!hasWork()){overlay("Nothing to send yet","Share your writing with Drafter first. Then choose “Finish & send”.",[{label:"OK",p:1,fn:closeOv}]);return}
+  var d=pdfDoc();if(!d){note("err",PDF_ERR);return}
+  overlay("Sending…","Please wait a moment.",[]);setBusy(true);
+  try{
+    var b64=d.output("datauristring").split("base64,")[1];
+    var res=await fetch(WORKER_URL.replace(/\/+$/,"")+"/send",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({code:state.code,id:state.student.id,type:state.student.type,pdf:b64})});
+    var data=null;try{data=await res.json()}catch(e){}
+    if(!data||!data.ok)throw {code:data&&data.error};
+    state.sentAt=Date.now();save();
+    overlay("Sent ✓","Your transcript was sent to your teacher. On a shared computer, choose “Start new task” so the next person can’t see your chat.",[
+      {label:"Keep working",fn:closeOv},{label:"Download a copy",fn:downloadCopy},{label:"Start new task",p:1,fn:newTask}]);
+  }catch(e){
+    var c=e&&e.code;
+    overlay("Not sent",c==="bad_code"?errCopy(c):"Your transcript couldn’t be sent. Check your internet connection and try again. If it still fails, download the PDF and give it to your teacher.",[
+      {label:"Close",fn:closeOv},{label:"Download PDF",fn:downloadCopy},{label:"Try again",p:1,fn:function(){closeOv();finish()}}]);
+  }finally{setBusy(false)}
 }
 
 begin.addEventListener("click",async function(){
@@ -221,7 +242,7 @@ function resize(){input.style.height="auto";input.style.height=Math.min(input.sc
 input.addEventListener("input",resize);
 $("finish").addEventListener("click",finish);
 $("newtask").addEventListener("click",function(){
-  overlay("Start a new task?","This chat will be removed from this computer. Download your PDF first if you need it.",[
+  overlay("Start a new task?","This chat will be removed from this computer. If you haven’t sent it yet, choose “Finish & send” first.",[
     {label:"Cancel",fn:closeOv},{label:"Start new task",p:1,fn:newTask}]);
 });
 
