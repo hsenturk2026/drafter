@@ -91,14 +91,14 @@ body.show-draft #draftcol{display:block}body.show-draft #chatcol{display:none}#t
 <div id="setup"><div class="card">
 <h1 class="mark">Drafter</h1>
 <p class="lede">A writing tutor for EFL learners. Drafter asks questions, points to what matters in your text, and helps you revise.</p>
-<div class="field" id="fld-id"><label for="f-id">Student ID <span class="hint">(6 digits, from your teacher; keep it private, like a password)</span></label><input type="password" id="f-id" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="••••••"><p class="err-line">Please enter your 6-digit student ID.</p></div>
+<div class="field" id="fld-id"><label for="f-id">Student number</label><input type="text" id="f-id" inputmode="numeric" pattern="[0-9]{8,12}" maxlength="12" autocomplete="off" placeholder="e.g. 20231201012"><p class="err-line">Please enter your full student number (digits only).</p></div>
 <div class="field" id="fld-code"><label for="f-code">Class code <span class="hint">(from your teacher)</span></label><input type="text" id="f-code" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="err-line" id="code-err">Please enter the class code.</p></div>
 <div class="field"><label for="f-type">Writing type <span class="hint">(for a new chat)</span></label><select id="f-type">
 <option value="Narrative">Narrative</option><option value="Descriptive">Descriptive</option><option value="Expository">Expository</option><option value="Informative">Informative</option><option value="Persuasive/Argumentative">Persuasive / argumentative</option><option value="Compare-Contrast">Compare–contrast</option><option value="Process/How-to">Process (how-to)</option><option value="Cause-Effect">Cause–effect</option><option value="Problem-Solution">Problem–solution</option></select></div>
 <div class="field"><label for="f-prompt">Assignment prompt or topic <span class="hint">(optional)</span></label><textarea id="f-prompt" maxlength="800" placeholder="Paste the assignment prompt if you have one."></textarea></div>
 <button class="primary" id="begin" type="button">Log in</button>
 <p class="login-err" id="login-err" role="alert"></p>
-<p class="note" id="note">Your writing is sent to Claude, an AI by Anthropic, to give you feedback. Please don’t write your name or other personal details in the chat. Your unfinished chat is saved under your student ID for 30 days, so you can log in and continue on any computer or phone. When you finish, your chat and draft are saved as a PDF in your teacher’s Google Drive.</p>
+<p class="note" id="note">Your writing is sent to Claude, an AI by Anthropic, to give you feedback. Please don’t write your name or other personal details in the chat. Your unfinished chat is saved with your student number for 30 days, so you can log in and continue on any computer or phone. When you finish, your chat and draft are saved as a PDF, with your student number, in your teacher’s Google Drive.</p>
 </div></div>
 
 <div id="session">
@@ -212,7 +212,7 @@ function toSetup(prefill){
 function errCopy(c){
   var m={
     bad_code:"That class code isn’t right. Check it with your teacher.",
-    bad_id:"Please enter your 6-digit student ID.",
+    bad_id:"Please enter your full student number (digits only).",
     too_many_logins:"Too many login attempts from this network. Wait an hour and try again, or ask your teacher.",
     sessions_not_configured:"Saving isn’t set up yet. Please tell your teacher.",
     storage_failed:"Drafter couldn’t reach its saved sessions just now. Please try again in a minute.",
@@ -283,7 +283,7 @@ function pdfDoc(){
   }
   function rule(){y+=8;d.setDrawColor(20,35,63);d.line(mx,y,W-mx,y);y+=18}
   block("Drafter: Writing Session Transcript",16,"bold");y+=4;
-  block("Student ID: "+state.student.id,10.5);block("Writing type: "+state.student.type,10.5);
+  block("Student number: "+state.student.id,10.5);block("Writing type: "+state.student.type,10.5);
   if(state.student.prompt)block("Assignment prompt: "+state.student.prompt,10.5);
   block("Started: "+new Date(state.startedAt).toLocaleString(),10.5);block("Finished: "+new Date().toLocaleString(),10.5);
   rule();
@@ -351,10 +351,10 @@ async function begin_new(id,code){
 begin.addEventListener("click",async function(){
   if(!configured||begin.disabled)return;
   var id=$("f-id").value.trim(),code=$("f-code").value.trim(),ok=true;
-  $("fld-id").classList.toggle("bad",!/^[0-9]{6}$/.test(id));
+  $("fld-id").classList.toggle("bad",!/^[0-9]{8,12}$/.test(id));
   $("code-err").textContent="Please enter the class code.";
   $("fld-code").classList.toggle("bad",!code);
-  if(!/^[0-9]{6}$/.test(id)){$("f-id").focus();ok=false}else if(!code){$("f-code").focus();ok=false}
+  if(!/^[0-9]{8,12}$/.test(id)){$("f-id").focus();ok=false}else if(!code){$("f-code").focus();ok=false}
   if(!ok)return;
   begin.disabled=true;var old=begin.textContent;begin.textContent="Logging in…";$("login-err").textContent="";
   try{
@@ -379,7 +379,7 @@ begin.addEventListener("click",async function(){
     else $("login-err").textContent=errCopy(c);
   }finally{begin.disabled=false;begin.textContent=old}
 });
-$("f-id").addEventListener("input",function(){this.value=this.value.replace(/\D/g,"").slice(0,6);$("fld-id").classList.remove("bad")});
+$("f-id").addEventListener("input",function(){this.value=this.value.replace(/\D/g,"").slice(0,12);$("fld-id").classList.remove("bad")});
 $("f-id").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();begin.click()}});
 $("f-code").addEventListener("input",function(){$("fld-code").classList.remove("bad")});
 composer.addEventListener("submit",function(e){
