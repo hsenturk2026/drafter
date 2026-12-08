@@ -81,7 +81,7 @@ body.show-draft #draftcol{display:block}body.show-draft #chatcol{display:none}#t
 .field .err-line{display:none;margin:.4rem 0 0;font-size:.8rem;color:var(--danger)}
 .field.bad input{border-color:var(--danger)}
 .field.bad .err-line{display:block}
-.newtask{background:transparent;border:0;color:var(--muted);font-size:.78rem;text-decoration:underline;padding:.4rem .2rem}
+.login-err{margin:.6rem 0 0;font-size:.82rem;color:var(--danger);min-height:1em}
 .finish:disabled{opacity:.5;cursor:not-allowed}
 #overlay .row{flex-wrap:wrap}
 #overlay .row button{min-width:7.5rem}
@@ -91,18 +91,19 @@ body.show-draft #draftcol{display:block}body.show-draft #chatcol{display:none}#t
 <div id="setup"><div class="card">
 <h1 class="mark">Drafter</h1>
 <p class="lede">A writing tutor for EFL learners. Drafter asks questions, points to what matters in your text, and helps you revise.</p>
-<div class="field" id="fld-id"><label for="f-id">Student number <span class="hint">(4 digits, from your teacher)</span></label><input type="text" id="f-id" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="e.g. 0427"><p class="err-line">Please enter your 4-digit student number.</p></div>
+<div class="field" id="fld-id"><label for="f-id">Student ID <span class="hint">(6 digits, from your teacher; keep it private, like a password)</span></label><input type="password" id="f-id" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="••••••"><p class="err-line">Please enter your 6-digit student ID.</p></div>
 <div class="field" id="fld-code"><label for="f-code">Class code <span class="hint">(from your teacher)</span></label><input type="text" id="f-code" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="err-line" id="code-err">Please enter the class code.</p></div>
-<div class="field"><label for="f-type">Writing type</label><select id="f-type">
+<div class="field"><label for="f-type">Writing type <span class="hint">(for a new chat)</span></label><select id="f-type">
 <option value="Narrative">Narrative</option><option value="Descriptive">Descriptive</option><option value="Expository">Expository</option><option value="Informative">Informative</option><option value="Persuasive/Argumentative">Persuasive / argumentative</option><option value="Compare-Contrast">Compare–contrast</option><option value="Process/How-to">Process (how-to)</option><option value="Cause-Effect">Cause–effect</option><option value="Problem-Solution">Problem–solution</option></select></div>
 <div class="field"><label for="f-prompt">Assignment prompt or topic <span class="hint">(optional)</span></label><textarea id="f-prompt" maxlength="800" placeholder="Paste the assignment prompt if you have one."></textarea></div>
-<button class="primary" id="begin">Begin session</button>
-<p class="note" id="note">Your writing is sent to Claude, an AI by Anthropic, to give you feedback. Please don’t write your name or other personal details in the chat. When you finish, your chat and draft are saved as a PDF in your teacher’s Google Drive, with your student number.</p>
+<button class="primary" id="begin" type="button">Log in</button>
+<p class="login-err" id="login-err" role="alert"></p>
+<p class="note" id="note">Your writing is sent to Claude, an AI by Anthropic, to give you feedback. Please don’t write your name or other personal details in the chat. Your unfinished chat is saved under your student ID for 30 days, so you can log in and continue on any computer or phone. When you finish, your chat and draft are saved as a PDF in your teacher’s Google Drive.</p>
 </div></div>
 
 <div id="session">
 <header><h1 class="mark">Drafter</h1><div class="meta"><span class="pill" id="tag"></span>
-<button id="toggle" type="button">My draft</button><button class="newtask" id="newtask" type="button">New task</button><button class="finish" id="finish" type="button">Finish &amp; send</button></div></header>
+<button id="toggle" type="button">My draft</button><button class="finish" id="logout" type="button">Log out</button><button class="finish" id="finish" type="button">Finish &amp; send</button></div></header>
 <div class="main">
 <div id="chatcol"><div id="thread" aria-live="polite"></div>
 <form id="composer"><textarea id="input" rows="1" maxlength="3000" placeholder="Write here. Enter to send, Shift+Enter for a new line."></textarea><button type="submit" id="send">Send</button></form></div>
@@ -122,26 +123,57 @@ var WORKER_URL = "https://drafter-proxy.hakan-sentrk.workers.dev";
 
 var SECS=[["intro","Introduction"],["body1","Body Paragraph 1"],["body2","Body Paragraph 2"],["body3","Body Paragraph 3"],["conclusion","Conclusion"]];
 var KEYS=SECS.map(function(s){return s[0]});
-var KEY="drafter_session_v2", CODE_KEY="drafter_class_code", MAXCTX=24;
-var state=null, busy=false, editing=null;
+var CODE_KEY="drafter_class_code", MAXCTX=24;
+var state=null, token=null, busy=false, editing=null, returning=false, saveWarned=false;
+var saving=false, saveAgain=false, lastSave=Promise.resolve();
 var $=function(i){return document.getElementById(i)};
 var setup=$("setup"), session=$("session"), thread=$("thread"), input=$("input"), send=$("send"), composer=$("composer"), begin=$("begin");
 var configured=WORKER_URL.indexOf("YOUR-SUBDOMAIN")===-1;
+var BASE=WORKER_URL.replace(/\/+$/,"");
 
 function norm(s){return String(s).replace(/\s+/g," ").trim()}
-function load(){try{var s=JSON.parse(localStorage.getItem(KEY));if(!(s&&s.student&&s.code&&Array.isArray(s.history)))return null;
-  s.draft=s.draft||{};KEYS.forEach(function(k){if(typeof s.draft[k]!=="string")s.draft[k]=""});return s}catch(e){return null}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
-function clear(){try{localStorage.removeItem(KEY)}catch(e){}state=null}
 function mk(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
 function down(){thread.scrollTop=thread.scrollHeight+200}
 function cleanTxt(t){var i=String(t).indexOf("<draft_update");return (i>=0?t.slice(0,i):t).replace(/\s+$/,"")}
 function tutorEl(text){var d=mk("div","msg tutor");d.appendChild(mk("span","who","Drafter"));d.appendChild(document.createTextNode(text||""));return d}
 function addMsg(role,text){var n=role==="assistant"?tutorEl(text):mk("div","msg student",text);thread.appendChild(n);return n}
 function note(cls,text){thread.appendChild(mk("div","msg "+cls,text));down()}
-function setBusy(b){busy=b;send.disabled=b;input.disabled=b;$("finish").disabled=b}
+function setBusy(b){busy=b;send.disabled=b;input.disabled=b;$("finish").disabled=b;$("logout").disabled=b}
 function label(k){return SECS[KEYS.indexOf(k)][1]}
+function userCount(s){return s.history.filter(function(m){return m.role==="user"}).length}
+function fix(s){if(!(s&&s.student&&Array.isArray(s.history)))return null;
+  s.draft=s.draft||{};KEYS.forEach(function(k){if(typeof s.draft[k]!=="string")s.draft[k]=""});return s}
 
+async function post(path,body){
+  var res=await fetch(BASE+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  var data=null;try{data=await res.json()}catch(e){}
+  if(!data)throw {code:"network"};
+  if(data.error)throw {code:data.error};
+  return data;
+}
+
+// ---------- saving to the server ----------
+function save(){
+  if(!state||!token)return lastSave;
+  if(saving){saveAgain=true;return lastSave}
+  saving=true;
+  lastSave=(async function(){
+    try{
+      do{saveAgain=false;await post("/session/save",{code:state.code,id:state.student.id,token:token,state:pack()})}while(saveAgain);
+    }catch(e){
+      if(e&&e.code==="stale_session"){kicked();return}
+      if(!saveWarned){saveWarned=true;note("err","Your work couldn’t be saved just now. Keep this page open and check your internet connection. Before you leave, use “Finish & send”.")}
+    }finally{saving=false}
+  })();
+  return lastSave;
+}
+function pack(){return {student:state.student,history:state.history,draft:state.draft,startedAt:state.startedAt}}
+function kicked(){
+  token=null;
+  overlay("You logged in somewhere else","Your session was opened on another device or tab, so this page has stopped saving. Log in again to continue here.",[{label:"OK",p:1,fn:function(){toSetup(state?state.student.id:"")}}]);
+}
+
+// ---------- draft panel ----------
 function renderDraft(){
   var box=$("sections");box.innerHTML="";var words=0;
   SECS.forEach(function(s){
@@ -166,27 +198,34 @@ function renderDraft(){
 function showSession(){
   setup.style.display="none";session.style.display="flex";
   $("tag").textContent=state.student.type+" · #"+state.student.id;
-  editing=null;
+  editing=null;saveWarned=false;
   thread.innerHTML="";state.history.forEach(function(m){addMsg(m.role,m.content)});down();renderDraft();input.focus();
 }
-function showSetup(){
-  session.style.display="none";setup.style.display="flex";thread.innerHTML="";
+function toSetup(prefill){
+  closeOv();state=null;token=null;editing=null;returning=false;thread.innerHTML="";
   document.body.classList.remove("show-draft");$("toggle").textContent="My draft";
+  session.style.display="none";setup.style.display="flex";
+  $("f-id").value=prefill||"";$("f-prompt").value="";
+  ($("f-id").value?$("f-type"):$("f-id")).focus();
 }
 
 function errCopy(c){
   var m={
     bad_code:"That class code isn’t right. Check it with your teacher.",
+    bad_id:"Please enter your 6-digit student ID.",
+    too_many_logins:"Too many login attempts from this network. Wait an hour and try again, or ask your teacher.",
+    sessions_not_configured:"Saving isn’t set up yet. Please tell your teacher.",
+    storage_failed:"Drafter couldn’t reach its saved sessions just now. Please try again in a minute.",
     rate_limited:"Too many messages right now. Wait a minute and try again.",
     busy:"Drafter is very busy right now. Wait a minute and try again.",
     message_too_long:"That message is too long. Please send a shorter part of your text (up to about 3,000 characters).",
-    too_large:"This session has grown too long. Finish and send it, then start a new task.",
+    too_large:"This session has grown too long. Finish and send it, then start a new chat.",
     refused:"Drafter couldn’t respond to that. Try rephrasing, and keep it about your writing.",
     empty:"Drafter didn’t manage a reply. Please try again.",
     forbidden_origin:"This page isn’t allowed to reach Drafter. Please tell your teacher.",
     not_configured:"Drafter isn’t set up yet. Please tell your teacher."
   };
-  return m[c]||"Something interrupted that reply. Check your internet connection and try again.";
+  return m[c]||"Something interrupted that. Check your internet connection and try again.";
 }
 
 function applyUpdates(raw,studentText){
@@ -209,26 +248,25 @@ function applyUpdates(raw,studentText){
 
 async function ask(userText){
   var thinking=mk("div","msg think","Drafter is thinking…"), userNode=null;
-  if(userText){state.history.push({role:"user",content:userText});save();userNode=addMsg("user",userText)}
+  if(userText){state.history.push({role:"user",content:userText});userNode=addMsg("user",userText)}
   thread.appendChild(thinking);down();setBusy(true);
   try{
-    var res=await fetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({code:state.code,type:state.student.type,prompt:state.student.prompt,draft:state.draft,messages:state.history.slice(-MAXCTX)})});
-    var data=null;try{data=await res.json()}catch(e){}
-    if(!data||data.error||!data.text)throw {code:data&&data.error};
+    var data=await post("",{code:state.code,type:state.student.type,prompt:state.student.prompt,draft:state.draft,returning:returning,messages:state.history.slice(-MAXCTX)});
+    if(!data.text)throw {code:"empty"};
+    returning=false;
     thinking.remove();
     var shown=cleanTxt(data.text)||"…";
     addMsg("assistant",shown);
     state.history.push({role:"assistant",content:shown});
     if(userText)applyUpdates(data.text,userText);
-    save();if(editing===null)renderDraft();
-    try{localStorage.setItem(CODE_KEY,state.code)}catch(e){}
+    if(editing===null)renderDraft();
+    save();
     if(data.truncated)note("sys","(That reply was cut short. Ask a smaller, more specific question if you need more.)");
   }catch(e){
     thinking.remove();
     var c=e&&e.code;
-    if(userText){state.history.pop();save();if(userNode)userNode.remove();input.value=userText;resize()}
-    if(c==="bad_code"){try{localStorage.removeItem(CODE_KEY)}catch(x){}clear();showSetup();$("fld-code").classList.add("bad");$("code-err").textContent=errCopy(c);$("f-code").focus();return}
+    if(userText){state.history.pop();if(userNode)userNode.remove();input.value=userText;resize()}
+    if(c==="bad_code"){toSetup(state.student.id);$("fld-code").classList.add("bad");$("code-err").textContent=errCopy(c);$("f-code").focus();return}
     note("err",errCopy(c));
   }finally{setBusy(false);down();if(session.style.display==="flex")input.focus()}
 }
@@ -245,7 +283,7 @@ function pdfDoc(){
   }
   function rule(){y+=8;d.setDrawColor(20,35,63);d.line(mx,y,W-mx,y);y+=18}
   block("Drafter: Writing Session Transcript",16,"bold");y+=4;
-  block("Student number: "+state.student.id,10.5);block("Writing type: "+state.student.type,10.5);
+  block("Student ID: "+state.student.id,10.5);block("Writing type: "+state.student.type,10.5);
   if(state.student.prompt)block("Assignment prompt: "+state.student.prompt,10.5);
   block("Started: "+new Date(state.startedAt).toLocaleString(),10.5);block("Finished: "+new Date().toLocaleString(),10.5);
   rule();
@@ -269,9 +307,8 @@ function overlay(title,text,acts){
   $("overlay").style.display="flex";
 }
 function closeOv(){$("overlay").style.display="none"}
-function newTask(){clear();closeOv();showSetup();$("f-prompt").value="";$("f-id").value="";$("f-id").focus()}
 
-var PDF_ERR="The PDF tool didn’t load. Check your internet connection, reload the page and try again. Your chat is kept.";
+var PDF_ERR="The PDF tool didn’t load. Check your internet connection, reload the page and try again. Your chat is saved.";
 function hasWork(){return state.history.some(function(m){return m.role==="user"})||KEYS.some(function(k){return state.draft[k]})}
 function downloadCopy(){
   var d=pdfDoc();if(!d){closeOv();note("err",PDF_ERR);return}
@@ -280,6 +317,12 @@ function downloadCopy(){
   a.href=url;a.download=fn;document.body.appendChild(a);a.click();
   setTimeout(function(){URL.revokeObjectURL(url);a.remove()},4000);
 }
+async function startNewChat(){
+  // Erase the saved session on the server, then go back to the start page to choose a new task.
+  var id=state.student.id;
+  try{await post("/session/clear",{code:state.code,id:id,token:token})}catch(e){}
+  toSetup(id);
+}
 async function finish(){
   if(busy)return;
   if(!hasWork()){overlay("Nothing to send yet","Share your writing with Drafter first. Then choose “Finish & send”.",[{label:"OK",p:1,fn:closeOv}]);return}
@@ -287,13 +330,9 @@ async function finish(){
   overlay("Sending…","Please wait a moment.",[]);setBusy(true);
   try{
     var b64=d.output("datauristring").split("base64,")[1];
-    var res=await fetch(WORKER_URL.replace(/\/+$/,"")+"/send",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({code:state.code,id:state.student.id,type:state.student.type,pdf:b64})});
-    var data=null;try{data=await res.json()}catch(e){}
-    if(!data||!data.ok)throw {code:data&&data.error};
-    state.sentAt=Date.now();save();
-    overlay("Sent ✓","Your transcript was sent to your teacher. On a shared computer, choose “Start new task” so the next person can’t see your chat.",[
-      {label:"Keep working",fn:closeOv},{label:"Download a copy",fn:downloadCopy},{label:"Start new task",p:1,fn:newTask}]);
+    await post("/send",{code:state.code,id:state.student.id,type:state.student.type,pdf:b64});
+    overlay("Sent ✓","Your transcript was sent to your teacher. Keep working on this text, or start a new chat? A new chat erases this saved session; your teacher still has the PDF.",[
+      {label:"Keep working",fn:closeOv},{label:"Download a copy",fn:downloadCopy},{label:"Start a new chat",p:1,fn:startNewChat}]);
   }catch(e){
     var c=e&&e.code;
     overlay("Not sent",c==="bad_code"?errCopy(c):"Your transcript couldn’t be sent. Check your internet connection and try again. If it still fails, download the PDF and give it to your teacher.",[
@@ -301,19 +340,47 @@ async function finish(){
   }finally{setBusy(false)}
 }
 
+// ---------- logging in ----------
+function newState(id,code){
+  var s={student:{id:id,type:$("f-type").value,prompt:$("f-prompt").value.trim()},code:code,history:[],draft:{},startedAt:Date.now()};
+  KEYS.forEach(function(k){s.draft[k]=""});return s;
+}
+async function begin_new(id,code){
+  state=newState(id,code);showSession();await save();await ask(null);
+}
 begin.addEventListener("click",async function(){
-  if(!configured)return;
+  if(!configured||begin.disabled)return;
   var id=$("f-id").value.trim(),code=$("f-code").value.trim(),ok=true;
-  $("fld-id").classList.toggle("bad",!/^[0-9]{4}$/.test(id));
+  $("fld-id").classList.toggle("bad",!/^[0-9]{6}$/.test(id));
   $("code-err").textContent="Please enter the class code.";
   $("fld-code").classList.toggle("bad",!code);
-  if(!/^[0-9]{4}$/.test(id)){$("f-id").focus();ok=false}else if(!code){$("f-code").focus();ok=false}
+  if(!/^[0-9]{6}$/.test(id)){$("f-id").focus();ok=false}else if(!code){$("f-code").focus();ok=false}
   if(!ok)return;
-  state={student:{id:id,type:$("f-type").value,prompt:$("f-prompt").value.trim()},code:code,history:[],draft:{},startedAt:Date.now()};
-  KEYS.forEach(function(k){state.draft[k]=""});
-  save();showSession();await ask(null);
+  begin.disabled=true;var old=begin.textContent;begin.textContent="Logging in…";$("login-err").textContent="";
+  try{
+    var r=await post("/session/login",{code:code,id:id});
+    try{localStorage.setItem(CODE_KEY,code)}catch(e){}
+    token=r.token;
+    var saved=fix(r.session);
+    if(saved&&(saved.history.length||KEYS.some(function(k){return saved.draft[k]}))){
+      var n=userCount(saved);
+      overlay("Saved session found","You have an unfinished "+saved.student.type+" chat with "+n+(n===1?" message":" messages")+" from you. Continue where you left off, or start a new chat?",[
+        {label:"Continue",p:1,fn:function(){closeOv();state=saved;state.code=code;returning=true;showSession();note("sys","Welcome back. Your saved conversation and draft are shown here.")}},
+        {label:"Start a new chat",fn:function(){
+          overlay("Erase the saved chat?","Starting a new chat erases your unfinished chat. If you haven’t sent it to your teacher yet, continue it and choose “Finish & send” first.",[
+            {label:"Go back",fn:function(){closeOv();begin.click()}},
+            {label:"Erase and start new",p:1,fn:async function(){closeOv();try{await post("/session/clear",{code:code,id:id,token:token})}catch(e){}begin_new(id,code)}}]);
+        }}]);
+    }else{await begin_new(id,code)}
+  }catch(e){
+    var c=e&&e.code;
+    if(c==="bad_code"){$("fld-code").classList.add("bad");$("code-err").textContent=errCopy(c);$("f-code").focus()}
+    else if(c==="bad_id"){$("fld-id").classList.add("bad");$("f-id").focus()}
+    else $("login-err").textContent=errCopy(c);
+  }finally{begin.disabled=false;begin.textContent=old}
 });
-$("f-id").addEventListener("input",function(){this.value=this.value.replace(/\D/g,"").slice(0,4);$("fld-id").classList.remove("bad")});
+$("f-id").addEventListener("input",function(){this.value=this.value.replace(/\D/g,"").slice(0,6);$("fld-id").classList.remove("bad")});
+$("f-id").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();begin.click()}});
 $("f-code").addEventListener("input",function(){$("fld-code").classList.remove("bad")});
 composer.addEventListener("submit",function(e){
   e.preventDefault();var t=input.value.trim();if(!t||busy)return;
@@ -326,18 +393,19 @@ $("finish").addEventListener("click",finish);
 $("toggle").addEventListener("click",function(){
   var on=document.body.classList.toggle("show-draft");this.textContent=on?"Back to chat":"My draft";
 });
-$("newtask").addEventListener("click",function(){
-  overlay("Start a new task?","This chat and draft will be removed from this computer. If you haven’t sent it yet, choose “Finish & send” first.",[
-    {label:"Cancel",fn:closeOv},{label:"Start new task",p:1,fn:newTask}]);
+$("logout").addEventListener("click",async function(){
+  if(busy)return;
+  overlay("Logging out…","Saving your work.",[]);
+  await save();
+  toSetup("");
 });
 
 (function boot(){
   var urlCode=null;try{urlCode=new URLSearchParams(location.search).get("code")}catch(e){}
   var saved=null;try{saved=localStorage.getItem(CODE_KEY)}catch(e){}
   $("f-code").value=saved||urlCode||"";
-  if(!configured){begin.disabled=true;$("note").textContent="This page isn’t connected to Drafter yet. (Teacher: set WORKER_URL in index.html.)";return}
-  var s=load();
-  if(s){state=s;showSession()}
+  try{localStorage.removeItem("drafter_session_v2")}catch(e){}   // chats are no longer kept in the browser
+  if(!configured){begin.disabled=true;$("note").textContent="This page isn’t connected to Drafter yet. (Teacher: set WORKER_URL in index.html.)"}
 })();
 })();
 </script>
