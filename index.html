@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Drafter</title>
+<title>Drafter 1.0</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -67,6 +67,8 @@ header .mark{font-size:1.35rem}
 .edit.p{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .txt{font-family:var(--serif);font-size:.98rem;line-height:1.55;margin:.45rem 0 0;white-space:pre-wrap}
 .txt.empty{color:var(--muted);font-style:italic}
+.ver{font-size:.72rem;color:var(--muted);margin:-.5rem 0 .9rem;letter-spacing:.03em}
+.blt{margin:.35rem 0 0;padding-left:1.2rem;font-family:var(--serif);font-size:.98rem;line-height:1.55}
 .essayhead{font-family:var(--serif);font-weight:600;font-size:1.05rem;margin:0 0 .3rem}
 .outline{margin-bottom:1.2rem;padding-bottom:.5rem;border-bottom:3px solid var(--ink)}
 .otip{font-size:.76rem;color:var(--muted);line-height:1.45;margin:0 0 .8rem}
@@ -96,6 +98,7 @@ body.show-draft #draftcol{display:block}body.show-draft #chatcol{display:none}#t
 <body>
 <div id="setup"><div class="card">
 <h1 class="mark">Drafter</h1>
+<p class="ver">Version 1.0</p>
 <p class="lede">A writing tutor for EFL learners. Drafter asks questions, points to what matters in your text, and helps you revise.</p>
 <div class="field" id="fld-id"><label for="f-id">Student number</label><input type="text" id="f-id" inputmode="numeric" pattern="[0-9]{8,12}" maxlength="12" autocomplete="off" placeholder="e.g. 20231201012"><p class="err-line">Please enter your full student number (digits only).</p></div>
 <div class="field" id="fld-code"><label for="f-code">Class code <span class="hint">(from your teacher)</span></label><input type="text" id="f-code" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="err-line" id="code-err">Please enter the class code.</p></div>
@@ -128,14 +131,9 @@ body.show-draft #draftcol{display:block}body.show-draft #chatcol{display:none}#t
 var WORKER_URL = "https://drafter-proxy.hakan-sentrk.workers.dev";
 
 var SECS=[["intro","Introduction"],["body1","Body Paragraph 1"],["body2","Body Paragraph 2"],["body3","Body Paragraph 3"],["conclusion","Conclusion"]];
-var OUT=[
- ["I. Introduction",[["o_hook","Hook","Grab the reader’s attention with a fact, question, or brief story."],["o_thesis","Thesis statement","State your main argument or central point."]]],
- ["II. Body Paragraph 1",[["o_b1","Topic sentence (and/or counter-argument and response)","Introduce your first main point (and/or a counterargument and response)."]]],
- ["III. Body Paragraph 2",[["o_b2","Topic sentence (and/or counter-argument and response)","Introduce your second main point (and/or a counterargument and response)."]]],
- ["IV. Body Paragraph 3",[["o_b3","Topic sentence (and/or counter-argument and response)","Introduce your third main point (and/or a counterargument and response)."]]],
- ["V. Conclusion",[["o_restate","Restate thesis","Rephrase your main argument in a fresh way."],["o_summary","Summarize key points","Pull your main takeaways together without adding new facts."]]]];
+var OUT=[["o_intro","Introduction"],["o_b1","Body 1"],["o_b2","Body 2"],["o_b3","Body 3"],["o_conclusion","Conclusion"]];
 var KEYS=SECS.map(function(s){return s[0]});
-OUT.forEach(function(g){g[1].forEach(function(x){KEYS.push(x[0])})});
+OUT.forEach(function(g){KEYS.push(g[0])});
 var CODE_KEY="drafter_class_code", MAXCTX=24;
 var state=null, token=null, busy=false, editing=null, returning=false, saveWarned=false;
 var saving=false, saveAgain=false, lastSave=Promise.resolve();
@@ -153,6 +151,7 @@ function addMsg(role,text){var n=role==="assistant"?tutorEl(text):mk("div","msg 
 function note(cls,text){thread.appendChild(mk("div","msg "+cls,text));down()}
 function setBusy(b){busy=b;send.disabled=b;input.disabled=b;$("finish").disabled=b;$("logout").disabled=b}
 function isSlot(k){return k.indexOf("o_")===0}
+function lines(t){return String(t||"").split(/\n/).map(function(l){return l.replace(/^\s*[•\-*]\s*/,"").trim()}).filter(Boolean)}
 function label(k){for(var i=0;i<SECS.length;i++)if(SECS[i][0]===k)return SECS[i][1];return "Outline"}
 function userCount(s){return s.history.filter(function(m){return m.role==="user"}).length}
 function fix(s){if(!(s&&s.student&&Array.isArray(s.history)))return null;
@@ -203,16 +202,27 @@ function field(box,k,title,ph,slot){
   }else sec.appendChild(mk("p",txt?"txt":"txt empty",txt||ph));
   box.appendChild(sec);
 }
+function outField(box,k,title){
+  var ls=lines(state.draft[k]);
+  var sec=mk("div","og"),head=mk("div","sechead");
+  head.appendChild(mk("h3","",title));
+  if(editing!==k){var bt=mk("button","edit","Edit");bt.type="button";bt.onclick=function(){editing=k;renderDraft()};head.appendChild(bt)}
+  sec.appendChild(head);
+  if(editing===k){
+    var ta=mk("textarea");ta.value=ls.join("\n");ta.rows=4;ta.maxLength=6000;ta.placeholder="One short note per line";ta.setAttribute("aria-label",title);sec.appendChild(ta);
+    var row=mk("div","btnrow"),sv=mk("button","edit p","Save"),cn=mk("button","edit","Cancel");sv.type=cn.type="button";
+    sv.onclick=function(){state.draft[k]=lines(ta.value).join("\n");editing=null;save();renderDraft()};
+    cn.onclick=function(){editing=null;renderDraft()};
+    row.appendChild(sv);row.appendChild(cn);sec.appendChild(row);
+  }else if(ls.length){var ul=mk("ul","blt");ls.forEach(function(l){ul.appendChild(mk("li","",l))});sec.appendChild(ul)}
+  else sec.appendChild(mk("p","txt empty","Nothing here yet."));
+  box.appendChild(sec);
+}
 function renderDraft(){
   var box=$("sections");box.innerHTML="";var words=0;
   var ob=mk("div","outline");
   ob.appendChild(mk("h2","essayhead","Outline"));
-  ob.appendChild(mk("p","otip","A short plan. Your thesis goes in the Introduction when you write it."));
-  OUT.forEach(function(g){
-    var gd=mk("div","og");gd.appendChild(mk("h3","",g[0]));
-    g[1].forEach(function(x){field(gd,x[0],x[1],x[2],true)});
-    ob.appendChild(gd);
-  });
+  OUT.forEach(function(g){outField(ob,g[0],g[1])});
   box.appendChild(ob);
   box.appendChild(mk("h2","essayhead","Essay draft"));
   SECS.forEach(function(s){
@@ -268,6 +278,13 @@ function corrected(ns,reply,raw){
   var e=i+t.length;while(e<nr.length&&".!?".indexOf(nr.charAt(e))>=0)e++;
   return nr.slice(i,e);
 }
+function note_(ns,raw){   // a short outline note: mostly the learner's own words
+  var t=norm(raw).replace(/[.!?]+$/,"");if(!t)return "";
+  var tw=wordsOf(t);if(!tw.length||tw.length>25)return "";
+  var sw={};wordsOf(ns).forEach(function(w){sw[w]=1});
+  if(tw.filter(function(w){return sw[w]}).length/tw.length<0.6)return "";
+  return t.replace(/\n+/g," ");
+}
 function verbatim(ns,raw){
   var t=norm(raw).replace(/[.!?]+$/,"");if(!t)return "";
   var i=ns.indexOf(t);
@@ -283,12 +300,13 @@ function applyUpdates(raw,studentText){
   var ns=norm(studentText),added=[],reply=cleanTxt(raw);
   arr.forEach(function(it){
     if(!it||KEYS.indexOf(it.section)<0||typeof it.text!=="string")return;
-    var tx=verbatim(ns,it.text)||corrected(ns,reply,it.text);
+    var slot=isSlot(it.section);
+    var tx=verbatim(ns,it.text)||corrected(ns,reply,it.text)||(slot?note_(ns,it.text):"");
     if(!tx)return;                                    // the learner's own words, or a correction of them shown in the reply
     var cur=state.draft[it.section]||"";
     if(norm(cur).indexOf(norm(tx))>=0)return;
     if(typeof it.replaces==="string"&&it.replaces&&cur.indexOf(it.replaces)>=0)state.draft[it.section]=cur.replace(it.replaces,function(){return tx});
-    else state.draft[it.section]=(cur&&!isSlot(it.section)?cur+" ":"")+tx;
+    else state.draft[it.section]=slot?(cur?cur+"\n":"")+tx:(cur?cur+" ":"")+tx;
     if(added.indexOf(it.section)<0)added.push(it.section);
   });
   if(added.length)note("sys","Added to My draft: "+added.map(label).filter(function(v,i,a){return a.indexOf(v)===i}).join(", ")+".");
@@ -330,15 +348,15 @@ function pdfDoc(){
     lines.forEach(function(L){if(y+lh>H-bot){d.addPage();y=top}d.text(L,mx,y);y+=lh});
   }
   function rule(){y+=8;d.setDrawColor(20,35,63);d.line(mx,y,W-mx,y);y+=18}
-  block("Drafter: Writing Session Transcript",16,"bold");y+=4;
+  block("Drafter 1.0: Writing Session Transcript",16,"bold");y+=4;
   block("Student number: "+state.student.id,10.5);block("Writing type: "+state.student.type,10.5);
   if(state.student.prompt)block("Assignment prompt: "+state.student.prompt,10.5);
   block("Started: "+new Date(state.startedAt).toLocaleString(),10.5);block("Finished: "+new Date().toLocaleString(),10.5);
   rule();
   block("Outline and draft so far",12,"bold");y+=4;
   var any=false,oany=false,eany=false;
-  OUT.forEach(function(g){var ls=g[1].filter(function(x){var t=state.draft[x[0]];return t&&t.trim()});
-    if(ls.length){if(!oany){block("Outline",11,"bold");y+=2;oany=true}any=true;block(g[0],10,"bold");ls.forEach(function(x){block(x[1]+": "+state.draft[x[0]],10.5)});y+=6}});
+  OUT.forEach(function(g){var ls=lines(state.draft[g[0]]);
+    if(ls.length){if(!oany){block("Outline",11,"bold");y+=2;oany=true}any=true;block(g[1],10,"bold");ls.forEach(function(x){block("- "+x,10.5)});y+=6}});
   SECS.forEach(function(s){var tx=state.draft[s[0]];if(tx&&tx.trim()){if(!eany){y+=4;block("Essay draft",11,"bold");y+=2;eany=true}any=true;block(s[1],10,"bold");block(tx,10.5);y+=6}});
   if(!any)block("(No draft text was collected.)",10.5);
   rule();
