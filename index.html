@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Drafter 1.0</title>
+<title>Drafter 1.1</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -98,7 +98,7 @@ body.show-draft #draftcol{display:block}body.show-draft #chatcol{display:none}#t
 <body>
 <div id="setup"><div class="card">
 <h1 class="mark">Drafter</h1>
-<p class="ver">Version 1.0</p>
+<p class="ver">Version 1.1</p>
 <p class="lede">A writing tutor for EFL learners. Drafter asks questions, points to what matters in your text, and helps you revise.</p>
 <div class="field" id="fld-id"><label for="f-id">Student number</label><input type="text" id="f-id" inputmode="numeric" pattern="[0-9]{8,12}" maxlength="12" autocomplete="off" placeholder="e.g. 20231201012"><p class="err-line">Please enter your full student number (digits only).</p></div>
 <div class="field" id="fld-code"><label for="f-code">Class code <span class="hint">(from your teacher)</span></label><input type="text" id="f-code" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="err-line" id="code-err">Please enter the class code.</p></div>
@@ -322,12 +322,18 @@ async function ask(userText){
     returning=false;
     thinking.remove();
     var shown=cleanTxt(data.text)||"…";
+    if(data.truncated){var cut=shown.replace(/[^.!?]*$/,"");if(cut.length>=40)shown=cut.replace(/\s+$/,"")}
     addMsg("assistant",shown);
     state.history.push({role:"assistant",content:shown});
     if(userText)applyUpdates(data.text,userText);
     if(editing===null)renderDraft();
     save();
-    if(data.truncated)note("sys","(That reply was cut short. Ask a smaller, more specific question if you need more.)");
+    if(data.truncated){
+      var cn=mk("div","msg sys","That reply was long, so it stopped early. ");
+      var cb=mk("button","edit","Continue");cb.type="button";
+      cb.onclick=function(){if(busy)return;cn.remove();ask("Please continue, briefly.")};
+      cn.appendChild(cb);thread.appendChild(cn);down();
+    }
   }catch(e){
     thinking.remove();
     var c=e&&e.code;
@@ -348,7 +354,7 @@ function pdfDoc(){
     lines.forEach(function(L){if(y+lh>H-bot){d.addPage();y=top}d.text(L,mx,y);y+=lh});
   }
   function rule(){y+=8;d.setDrawColor(20,35,63);d.line(mx,y,W-mx,y);y+=18}
-  block("Drafter 1.0: Writing Session Transcript",16,"bold");y+=4;
+  block("Drafter 1.1: Writing Session Transcript",16,"bold");y+=4;
   block("Student number: "+state.student.id,10.5);block("Writing type: "+state.student.type,10.5);
   if(state.student.prompt)block("Assignment prompt: "+state.student.prompt,10.5);
   block("Started: "+new Date(state.startedAt).toLocaleString(),10.5);block("Finished: "+new Date().toLocaleString(),10.5);
